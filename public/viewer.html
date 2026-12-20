@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>X Media Vault</title>
+  <link rel="stylesheet" href="viewer.css" />
+</head>
+<body>
+  <main id="app">
+    <header class="header">
+      <h1>X Media Vault</h1>
+      <div class="header-actions">
+        <button id="open-tab-btn" type="button" class="btn-secondary">タブで開く</button>
+        <button id="export-all-btn" type="button" class="btn-secondary">表示中を全保存</button>
+      </div>
+    </header>
+
+    <form id="fetch-form" class="row-form">
+      <input id="url-input" type="text" placeholder="投稿URLまたはIDを入力して追加..." autocomplete="off" required />
+      <button id="fetch-btn" type="submit" class="btn-primary">取得</button>
+    </form>
+
+    <div class="search-panel">
+      <div class="row-form">
+        <input id="search-input" type="search" placeholder="本文 / @handle / タグ / ID で検索..." autocomplete="off" />
+        <button id="x-search-btn" type="button" class="btn-secondary">Xで検索</button>
+      </div>
+      <div class="filter-row">
+        <select id="media-filter">
+          <option value="all">すべて</option>
+          <option value="media">メディアあり</option>
+          <option value="photo">画像のみ</option>
+          <option value="video">動画/GIFのみ</option>
+        </select>
+        <button id="fav-filter-btn" type="button" class="btn-secondary">お気に入りのみ</button>
+        <button id="view-mode-btn" type="button" class="btn-secondary">ギャラリー表示</button>
+      </div>
+    </div>
+
+    <div class="utility-bar">
+      <span id="cache-info">キャッシュ: 0件 (0.0 MB)</span>
+      <div class="utility-actions">
+        <button id="backup-export-btn" type="button" class="btn-secondary">JSON出力</button>
+        <button id="backup-import-btn" type="button" class="btn-secondary">JSON復元</button>
+        <button id="clear-captured-btn" type="button" class="btn-danger">傍受消去</button>
+        <button id="clear-cache-btn" type="button" class="btn-danger">キャッシュ消去</button>
+      </div>
+      <input id="backup-file-input" type="file" accept="application/json,.json" hidden />
+    </div>
+
+    <nav class="tabs">
+      <button id="tab-saved" type="button" class="tab active">コレクション (0)</button>
+      <button id="tab-captured" type="button" class="tab">自動傍受 (0)</button>
+    </nav>
+
+    <p id="status" class="status" aria-live="polite"></p>
+    <section id="collection" class="collection"></section>
+    <div id="load-more-wrap" class="load-more-wrap"></div>
+  </main>
+
+  <div id="lightbox" class="lightbox hidden" role="dialog" aria-modal="true">
+    <div class="lightbox-top">
+      <span id="lightbox-caption"></span>
+      <div class="lightbox-controls">
+        <button id="lb-prev" type="button" class="btn-secondary">前へ</button>
+        <button id="lb-next" type="button" class="btn-secondary">次へ</button>
+        <button id="lb-tab" type="button" class="btn-secondary">タブで全画面</button>
+        <button id="lb-download" type="button" class="btn-primary">PC保存</button>
+        <button id="lb-close" type="button" class="btn-danger">閉じる</button>
+      </div>
+    </div>
+    <div id="lightbox-body" class="lightbox-body"></div>
+  </div>
+
+  <script src="viewer.js" defer></script>
+</body>
+</html>

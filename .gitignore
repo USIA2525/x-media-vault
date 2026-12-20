@@ -1,0 +1,8 @@
+node_modules/
+dist/
+dist-firefox/
+*.zip
+*.xpi
+*.crx
+*.pem
+.DS_Store

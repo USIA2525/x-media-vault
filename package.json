@@ -1,0 +1,25 @@
+{
+  "name": "x-media-vault",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "build": "node scripts/gen-icons.mjs && node build.mjs",
+    "watch": "node build.mjs --watch",
+    "typecheck": "tsc --noEmit",
+    "zip": "npm run build && python3 -m zipfile -c x-media-vault.zip dist",
+    "icons": "node scripts/gen-icons.mjs",
+    "build:prod": "node scripts/gen-icons.mjs && node build.mjs --prod",
+    "release": "npm run typecheck && npm run build:prod && python3 -c 'import pathlib, zipfile; [(lambda src, out: (lambda z: ([z.write(p, p.relative_to(src)) for p in src.rglob(\"*\") if p.is_file()], z.close()))(zipfile.ZipFile(out, \"w\", zipfile.ZIP_DEFLATED)))(pathlib.Path(s), o) for s, o in [(\"dist\", \"x-media-vault-store.zip\"), (\"dist-firefox\", \"x-media-vault-firefox.xpi\")]]'"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "devDependencies": {
+    "@types/chrome": "^0.3.10",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.1.2"
+  },
+  "type": "module"
+}
