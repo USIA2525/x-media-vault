@@ -41,6 +41,10 @@ function refreshAllButtons(): void {
 }
 
 function getTweetIdFromArticle(article: Element): string | null {
+  const timeLink = article.querySelector("time")?.closest('a[href*="/status/"]') as HTMLAnchorElement | null;
+  const timeMatch = timeLink?.getAttribute("href")?.match(/\/status\/(\d+)/);
+  if (timeMatch) return timeMatch[1];
+
   for (const a of article.querySelectorAll<HTMLAnchorElement>('a[href*="/status/"]')) {
     const m = a.getAttribute("href")?.match(/\/status\/(\d+)/);
     if (m) return m[1];

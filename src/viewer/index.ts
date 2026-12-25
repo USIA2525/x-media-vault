@@ -1,8 +1,9 @@
 import { cachePostMedia, clearAllBlobs, deletePostBlobs, getCacheStats, getMediaBlob } from "../lib/db";
-import type { MediaItem, ParsedPost } from "../lib/parser";
+import { canonicalMediaKey, type MediaItem, type ParsedPost } from "../lib/parser";
 
 const SAVED_KEY = "posts";
 const CAPTURED_KEY = "capturedPosts";
+const VISIBILITY_KEY = "visibilityFlags";
 const PAGE_SIZE = 30;
 
 const params = new URLSearchParams(location.search);
@@ -16,6 +17,10 @@ const searchInput = document.getElementById("search-input") as HTMLInputElement;
 const xSearchBtn = document.getElementById("x-search-btn") as HTMLButtonElement;
 const mediaFilter = document.getElementById("media-filter") as HTMLSelectElement;
 const favFilterBtn = document.getElementById("fav-filter-btn") as HTMLButtonElement;
+const loginOnlyBtn = document.getElementById("login-only-btn") as HTMLButtonElement;
+const sensitiveToggleBtn = document.getElementById("sensitive-toggle-btn") as HTMLButtonElement;
+const protectedToggleBtn = document.getElementById("protected-toggle-btn") as HTMLButtonElement;
+const exclusiveToggleBtn = document.getElementById("exclusive-toggle-btn") as HTMLButtonElement;
 const viewModeBtn = document.getElementById("view-mode-btn") as HTMLButtonElement;
 const openTabBtn = document.getElementById("open-tab-btn") as HTMLButtonElement;
 const exportAllBtn = document.getElementById("export-all-btn") as HTMLButtonElement;
@@ -58,6 +63,8 @@ let capturedPosts: ParsedPost[] = [];
 let activeTab: "saved" | "captured" = "saved";
 let viewMode: "card" | "gallery" = "card";
 let favOnly = false;
+let loginOnly = false;
+let visibilityFlags = { sensitive: true, protected: true, exclusive: true };
 let visibleLimit = PAGE_SIZE;
 let activeObjectUrls: string[] = [];
 let flatMediaList: FlatMediaEntry[] = [];
@@ -155,6 +162,11 @@ function getFilteredPosts(): ParsedPost[] {
 
   return base.filter((p) => {
     if (favOnly && !p.favorite) return false;
+    if (loginOnly && !p.loginRequired) return false;
+    const reasons = p.restrictedReasons ?? [];
+    if (!visibilityFlags.sensitive && reasons.includes("センシティブ")) return false;
+    if (!visibilityFlags.protected && reasons.includes("鍵垢")) return false;
+    if (!visibilityFlags.exclusive && reasons.includes("限定投稿")) return false;
     if (filter === "media" && p.media.length === 0) return false;
     if (filter === "photo" && !p.media.some((m) => m.type === "photo")) return false;
     if (filter === "video" && !p.media.some((m) => m.type === "video" || m.type === "gif")) return false;
@@ -172,6 +184,13 @@ async function render(): Promise<void> {
   tabSavedBtn.classList.toggle("active", activeTab === "saved");
   tabCapturedBtn.classList.toggle("active", activeTab === "captured");
   favFilterBtn.classList.toggle("active-toggle", favOnly);
+  loginOnlyBtn.classList.toggle("active-toggle", loginOnly);
+  sensitiveToggleBtn.textContent = visibilityFlags.sensitive ? "センシティブ: ON" : "センシティブ: OFF";
+  sensitiveToggleBtn.classList.toggle("active-toggle", visibilityFlags.sensitive);
+  protectedToggleBtn.textContent = visibilityFlags.protected ? "鍵垢: ON" : "鍵垢: OFF";
+  protectedToggleBtn.classList.toggle("active-toggle", visibilityFlags.protected);
+  exclusiveToggleBtn.textContent = visibilityFlags.exclusive ? "限定投稿: ON" : "限定投稿: OFF";
+  exclusiveToggleBtn.classList.toggle("active-toggle", visibilityFlags.exclusive);
   viewModeBtn.textContent = viewMode === "card" ? "ギャラリー表示" : "カード表示";
   collectionEl.classList.toggle("gallery-mode", viewMode === "gallery");
 
@@ -189,9 +208,13 @@ async function render(): Promise<void> {
       : "まだ傍受データがありません。Xでタイムラインや検索を開くと自動で取り込まれます。";
     frag.appendChild(empty);
   } else if (viewMode === "gallery") {
+    const seenUrls = new Set<string>();
     for (const post of slice) {
       for (let i = 0; i < post.media.length; i += 1) {
         const item = post.media[i];
+        const key = canonicalMediaKey(item.url);
+        if (seenUrls.has(key)) continue;
+        seenUrls.add(key);
         const resolved = await resolveMediaSrc(post, item, i);
         if (seq !== renderSeq) return;
         const flatIdx = nextFlat.length;
@@ -236,6 +259,12 @@ async function render(): Promise<void> {
       author.appendChild(handle);
       head.appendChild(author);
 
+      if (post.loginRequired) {
+        const rBadge = document.createElement("span");
+        rBadge.className = "badge badge-restricted";
+        rBadge.textContent = post.restrictedReasons?.includes("protected") ? "鍵垢" : "要ログイン";
+        head.appendChild(rBadge);
+      }
       if (post.source) {
         const badge = document.createElement("span");
         badge.className = "badge";
@@ -428,9 +457,17 @@ async function render(): Promise<void> {
 }
 
 async function loadAll(): Promise<void> {
-  const data = await chrome.storage.local.get([SAVED_KEY, CAPTURED_KEY]);
+  const data = await chrome.storage.local.get([SAVED_KEY, CAPTURED_KEY, VISIBILITY_KEY]);
   savedPosts = Array.isArray(data[SAVED_KEY]) ? (data[SAVED_KEY] as ParsedPost[]) : [];
   capturedPosts = Array.isArray(data[CAPTURED_KEY]) ? (data[CAPTURED_KEY] as ParsedPost[]) : [];
+  if (data[VISIBILITY_KEY] && typeof data[VISIBILITY_KEY] === "object") {
+    const saved = data[VISIBILITY_KEY] as Partial<typeof visibilityFlags>;
+    visibilityFlags = {
+      sensitive: typeof saved.sensitive === "boolean" ? saved.sensitive : true,
+      protected: typeof saved.protected === "boolean" ? saved.protected : true,
+      exclusive: typeof saved.exclusive === "boolean" ? saved.exclusive : true,
+    };
+  }
   await updateCacheInfo();
   await render();
 
@@ -506,6 +543,24 @@ favFilterBtn.addEventListener("click", () => {
   visibleLimit = PAGE_SIZE;
   void render();
 });
+
+loginOnlyBtn.addEventListener("click", () => {
+  loginOnly = !loginOnly;
+  visibleLimit = PAGE_SIZE;
+  void render();
+});
+
+async function toggleVisibility(key: keyof typeof visibilityFlags, label: string): Promise<void> {
+  visibilityFlags[key] = !visibilityFlags[key];
+  await chrome.storage.local.set({ [VISIBILITY_KEY]: visibilityFlags });
+  visibleLimit = PAGE_SIZE;
+  await render();
+  setStatus(visibilityFlags[key] ? `${label}を表示しています` : `${label}を非表示にしました`);
+}
+
+sensitiveToggleBtn.addEventListener("click", () => { void toggleVisibility("sensitive", "センシティブ投稿"); });
+protectedToggleBtn.addEventListener("click", () => { void toggleVisibility("protected", "鍵垢投稿"); });
+exclusiveToggleBtn.addEventListener("click", () => { void toggleVisibility("exclusive", "限定投稿"); });
 
 viewModeBtn.addEventListener("click", () => {
   viewMode = viewMode === "card" ? "gallery" : "card";

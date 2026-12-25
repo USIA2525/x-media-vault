@@ -15,6 +15,30 @@ export interface ParsedPost {
   source?: "fxembed" | "passive";
   favorite?: boolean;
   tags?: string[];
+  loginRequired?: boolean;
+  restrictedReasons?: string[];
+}
+
+
+export function canonicalMediaKey(rawUrl: string): string {
+  try {
+    const u = new URL(rawUrl);
+    return `${u.origin}${u.pathname}`;
+  } catch {
+    return rawUrl.split("?")[0];
+  }
+}
+
+function dedupeMedia(items: MediaItem[]): MediaItem[] {
+  const seen = new Set<string>();
+  const out: MediaItem[] = [];
+  for (const item of items) {
+    const key = canonicalMediaKey(item.url);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(item);
+  }
+  return out;
 }
 
 export function extractPostId(input: string): string | null {
@@ -92,7 +116,7 @@ export function parseFxEmbedResponse(data: unknown, fallbackId: string): ParsedP
     authorHandle: handle,
     text: raw.text ?? "",
     createdAt: raw.created_at ?? "",
-    media,
+    media: dedupeMedia(media),
     source: "fxembed",
   };
 }
@@ -111,6 +135,7 @@ function parseGraphQLTweetNode(node: AnyRec): ParsedPost | null {
   const id = typeof target.rest_id === "string" ? target.rest_id : null;
   const legacy = asRec(target.legacy);
   if (!id || !legacy) return null;
+  if (legacy.retweeted_status_result) return null;
 
   const userRes = asRec(asRec(asRec(target.core)?.user_results)?.result);
   const userCore = asRec(userRes?.core);
@@ -154,6 +179,21 @@ function parseGraphQLTweetNode(node: AnyRec): ParsedPost | null {
     }
   }
 
+  const restrictedReasons: string[] = [];
+  if (legacy.possibly_sensitive === true) restrictedReasons.push("sensitive");
+  const isProtected =
+    userLegacy?.protected === true ||
+    userCore?.protected === true ||
+    asRec(userRes?.privacy)?.protected === true;
+  if (isProtected) restrictedReasons.push("protected");
+  const hasMediaWarning = rawList.some((item) => {
+    const m = asRec(item);
+    return Boolean(m && m.sensitive_media_warning);
+  });
+  if (node.__typename === "TweetWithVisibilityResults" || hasMediaWarning) {
+    if (!restrictedReasons.includes("sensitive")) restrictedReasons.push("restricted");
+  }
+
   return {
     id,
     url: `https://x.com/${handle}/status/${id}`,
@@ -161,8 +201,10 @@ function parseGraphQLTweetNode(node: AnyRec): ParsedPost | null {
     authorHandle: handle,
     text,
     createdAt: typeof legacy.created_at === "string" ? legacy.created_at : "",
-    media,
+    media: dedupeMedia(media),
     source: "passive",
+    loginRequired: restrictedReasons.length > 0,
+    restrictedReasons,
   };
 }
 
