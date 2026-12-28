@@ -1,10 +1,11 @@
 import { cachePostMedia } from "../lib/db";
 import { downloadMediaItem, downloadPostMedia } from "../lib/downloader";
 import { extractPostId, parseFxEmbedResponse, type MediaItem, type ParsedPost } from "../lib/parser";
+import { loadSettings } from "../lib/settings";
 
 const SAVED_KEY = "posts";
 const CAPTURED_KEY = "capturedPosts";
-const MAX_CAPTURED = 500;
+const MENU_SAVE_ID = "xmv-save-post";
 const isMobile = /Android|iPhone|iPad/i.test(navigator.userAgent);
 
 function openViewerTab(): void {
@@ -20,15 +21,61 @@ function setupActionBehavior(): void {
     .catch(() => {});
 }
 
-chrome.runtime.onInstalled.addListener(setupActionBehavior);
+function setupContextMenus(): void {
+  if (!chrome.contextMenus) return;
+  chrome.contextMenus.removeAll(() => {
+    chrome.contextMenus.create({
+      id: MENU_SAVE_ID,
+      title: "X Media Vault に保存",
+      contexts: ["page", "link", "image", "video"],
+    });
+  });
+}
+
+async function refreshBadge(): Promise<void> {
+  if (!chrome.action?.setBadgeText) return;
+  const settings = await loadSettings();
+  if (!settings.showCapturedBadge) {
+    await chrome.action.setBadgeText({ text: "" });
+    return;
+  }
+  const captured = await getList(CAPTURED_KEY);
+  const text = captured.length > 0 ? (captured.length > 99 ? "99+" : String(captured.length)) : "";
+  await chrome.action.setBadgeBackgroundColor({ color: "#1d9bf0" });
+  await chrome.action.setBadgeText({ text });
+}
+
+chrome.runtime.onInstalled.addListener(() => {
+  setupActionBehavior();
+  setupContextMenus();
+  void refreshBadge();
+});
 setupActionBehavior();
+void refreshBadge();
+
+chrome.contextMenus?.onClicked.addListener((info) => {
+  if (info.menuItemId !== MENU_SAVE_ID) return;
+  const candidate = info.linkUrl || info.pageUrl || "";
+  const postId = extractPostId(candidate);
+  if (!postId) return;
+  savePostById(postId)
+    .then(async () => {
+      if (chrome.action?.setBadgeText) {
+        await chrome.action.setBadgeBackgroundColor({ color: "#16a34a" });
+        await chrome.action.setBadgeText({ text: "OK" });
+        setTimeout(() => { void refreshBadge(); }, 2000);
+      }
+    })
+    .catch(() => {});
+});
 
 type Req =
   | { type: "FETCH_POST"; input: string }
   | { type: "SAVE_BY_ID"; postId: string }
   | { type: "CAPTURED_POSTS"; posts: ParsedPost[] }
   | { type: "DOWNLOAD_ITEM"; post: ParsedPost; item: MediaItem; index: number }
-  | { type: "DOWNLOAD_POST"; post: ParsedPost };
+  | { type: "DOWNLOAD_POST"; post: ParsedPost }
+  | { type: "REFRESH_BADGE" };
 
 async function getList(key: string): Promise<ParsedPost[]> {
   const data = await chrome.storage.local.get(key);
@@ -36,14 +83,17 @@ async function getList(key: string): Promise<ParsedPost[]> {
 }
 
 async function mergeCapturedPosts(incoming: ParsedPost[]): Promise<number> {
+  const settings = await loadSettings();
   const existing = await getList(CAPTURED_KEY);
   const map = new Map<string, ParsedPost>();
-  for (const p of incoming) map.set(p.id, p);
+  const now = Date.now();
+  for (const p of incoming) map.set(p.id, { ...p, savedAt: p.savedAt ?? now });
   for (const p of existing) {
     if (!map.has(p.id)) map.set(p.id, p);
   }
-  const merged = Array.from(map.values()).slice(0, MAX_CAPTURED);
+  const merged = Array.from(map.values()).slice(0, settings.maxCaptured);
   await chrome.storage.local.set({ [CAPTURED_KEY]: merged });
+  await refreshBadge();
   return merged.length;
 }
 
@@ -72,6 +122,8 @@ async function savePostById(postId: string): Promise<ParsedPost> {
     ...post,
     favorite: prev?.favorite ?? false,
     tags: prev?.tags ?? [],
+    note: prev?.note,
+    savedAt: prev?.savedAt ?? Date.now(),
   };
   const next = [mergedPost, ...saved.filter((p) => p.id !== post.id)];
   await chrome.storage.local.set({ [SAVED_KEY]: next });
@@ -86,6 +138,7 @@ chrome.runtime.onMessage.addListener((msg: Req, _sender, sendResponse) => {
     if (msg.type === "CAPTURED_POSTS") return { ok: true, count: await mergeCapturedPosts(msg.posts) };
     if (msg.type === "DOWNLOAD_ITEM") return { ok: true, id: await downloadMediaItem(msg.post, msg.item, msg.index) };
     if (msg.type === "DOWNLOAD_POST") return { ok: true, ids: await downloadPostMedia(msg.post) };
+    if (msg.type === "REFRESH_BADGE") { await refreshBadge(); return { ok: true }; }
     return { ok: false, error: "Unknown message" };
   };
   run()

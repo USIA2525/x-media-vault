@@ -9,12 +9,39 @@
 <body>
   <main id="app">
     <header class="header">
-      <h1>X Media Vault</h1>
+      <h1>X Media Vault <span class="ver-tag">v1.2</span></h1>
       <div class="header-actions">
+        <button id="privacy-hide-btn" type="button" class="btn-secondary" title="Shift+H で瞬時に隠す">隠す</button>
+        <button id="settings-toggle-btn" type="button" class="btn-secondary">設定</button>
         <button id="open-tab-btn" type="button" class="btn-secondary">タブで開く</button>
-        <button id="export-all-btn" type="button" class="btn-secondary">表示中を全保存</button>
+        <button id="export-all-btn" type="button" class="btn-secondary">全保存</button>
       </div>
     </header>
+
+    <section id="settings-panel" class="settings-panel hidden">
+      <div class="settings-grid">
+        <label class="check-row"><input id="set-auto-cache-fav" type="checkbox" /> お気に入り登録時に自動でオフラインキャッシュ</label>
+        <label class="check-row"><input id="set-show-badge" type="checkbox" /> 自動傍受の件数をアイコンバッジに表示</label>
+        <label class="check-row"><input id="set-blur-sensitive" type="checkbox" /> センシティブ投稿をデフォルトでぼかす</label>
+        <label class="check-row"><input id="set-video-loop" type="checkbox" /> 動画をデフォルトでループ再生</label>
+        <label class="field-row">
+          <span>自動傍受の上限件数</span>
+          <input id="set-max-captured" type="number" min="50" max="5000" step="50" />
+        </label>
+        <label class="field-row">
+          <span>ぼかし対象タグ（カンマ区切り）</span>
+          <input id="set-blur-tags" type="text" placeholder="例: nsfw, spoiler" />
+        </label>
+        <label class="field-row">
+          <span>保存先パス・ファイル名テンプレート</span>
+          <input id="set-dl-template" type="text" placeholder="XMediaVault/{handle}/{date}_{id}_{index}.{ext}" />
+        </label>
+      </div>
+      <div class="settings-actions">
+        <button id="settings-save-btn" type="button" class="btn-primary">設定を保存</button>
+        <button id="settings-close-btn" type="button" class="btn-secondary">閉じる</button>
+      </div>
+    </section>
 
     <form id="fetch-form" class="row-form">
       <input id="url-input" type="text" placeholder="投稿URLまたはIDを入力して追加..." autocomplete="off" required />
@@ -23,7 +50,7 @@
 
     <div class="search-panel">
       <div class="row-form">
-        <input id="search-input" type="search" placeholder="本文 / @handle / タグ / ID で検索..." autocomplete="off" />
+        <input id="search-input" type="search" placeholder="本文 / メモ / @handle / タグ / ID で検索..." autocomplete="off" />
         <button id="x-search-btn" type="button" class="btn-secondary">Xで検索</button>
       </div>
       <div class="filter-row">
@@ -33,24 +60,53 @@
           <option value="photo">画像のみ</option>
           <option value="video">動画/GIFのみ</option>
         </select>
+        <select id="sort-select">
+          <option value="saved_desc">保存日: 新→旧</option>
+          <option value="saved_asc">保存日: 旧→新</option>
+          <option value="created_desc">投稿日: 新→旧</option>
+          <option value="created_asc">投稿日: 旧→新</option>
+          <option value="media_desc">メディア枚数順</option>
+          <option value="author_asc">投稿者順</option>
+        </select>
         <button id="fav-filter-btn" type="button" class="btn-secondary">お気に入りのみ</button>
         <button id="login-only-btn" type="button" class="btn-secondary">ログイン必須のみ</button>
         <button id="sensitive-toggle-btn" type="button" class="btn-secondary">センシティブ: ON</button>
         <button id="protected-toggle-btn" type="button" class="btn-secondary">鍵垢: ON</button>
         <button id="exclusive-toggle-btn" type="button" class="btn-secondary">限定投稿: ON</button>
+        <button id="dup-only-btn" type="button" class="btn-secondary hidden">重複候補のみ</button>
+        <button id="thread-clear-btn" type="button" class="btn-secondary hidden">スレッド絞込解除</button>
         <button id="view-mode-btn" type="button" class="btn-secondary">ギャラリー表示</button>
       </div>
+      <div id="quick-chips" class="quick-chips"></div>
     </div>
 
     <div class="utility-bar">
-      <span id="cache-info">キャッシュ: 0件 (0.0 MB)</span>
+      <div class="utility-top">
+        <span id="cache-info">キャッシュ: 0件 (0.0 MB)</span>
+        <button id="cache-all-btn" type="button" class="btn-secondary btn-xs">未キャッシュ一括取得</button>
+      </div>
       <div class="utility-actions">
+        <button id="zip-export-btn" type="button" class="btn-primary">ZIP出力(メディア込)</button>
+        <button id="album-export-btn" type="button" class="btn-secondary">HTMLアルバム</button>
         <button id="backup-export-btn" type="button" class="btn-secondary">JSON出力</button>
         <button id="backup-import-btn" type="button" class="btn-secondary">JSON復元</button>
+        <button id="dedupe-scan-btn" type="button" class="btn-secondary">類似・重複検出</button>
+        <button id="select-mode-btn" type="button" class="btn-secondary">選択モード</button>
         <button id="clear-captured-btn" type="button" class="btn-danger">傍受消去</button>
         <button id="clear-cache-btn" type="button" class="btn-danger">キャッシュ消去</button>
       </div>
       <input id="backup-file-input" type="file" accept="application/json,.json" hidden />
+    </div>
+
+    <div id="bulk-bar" class="bulk-bar hidden">
+      <span id="bulk-count">0件選択中</span>
+      <button id="bulk-select-all" type="button" class="btn-secondary btn-xs">表示中を全選択</button>
+      <button id="bulk-clear-sel" type="button" class="btn-secondary btn-xs">解除</button>
+      <button id="bulk-tag-btn" type="button" class="btn-secondary btn-xs">一括タグ</button>
+      <button id="bulk-fav-btn" type="button" class="btn-secondary btn-xs">一括お気に入り</button>
+      <button id="bulk-cache-btn" type="button" class="btn-secondary btn-xs">一括キャッシュ</button>
+      <button id="bulk-zip-btn" type="button" class="btn-primary btn-xs">選択分ZIP</button>
+      <button id="bulk-delete-btn" type="button" class="btn-danger btn-xs">一括削除</button>
     </div>
 
     <nav class="tabs">
@@ -67,14 +123,30 @@
     <div class="lightbox-top">
       <span id="lightbox-caption"></span>
       <div class="lightbox-controls">
-        <button id="lb-prev" type="button" class="btn-secondary">前へ</button>
-        <button id="lb-next" type="button" class="btn-secondary">次へ</button>
+        <button id="lb-prev" type="button" class="btn-secondary">前へ (←)</button>
+        <button id="lb-next" type="button" class="btn-secondary">次へ (→)</button>
+        <button id="lb-fav" type="button" class="btn-fav">☆ (F)</button>
+        <button id="lb-loop" type="button" class="btn-secondary hidden">ループ: ON</button>
+        <select id="lb-speed" class="hidden" title="再生速度">
+          <option value="0.5">0.5x</option>
+          <option value="1" selected>1.0x</option>
+          <option value="1.5">1.5x</option>
+          <option value="2">2.0x</option>
+        </select>
+        <button id="lb-frame-save" type="button" class="btn-secondary hidden">フレームPNG (S)</button>
+        <button id="lb-frame-copy" type="button" class="btn-secondary hidden">フレームコピー</button>
         <button id="lb-tab" type="button" class="btn-secondary">タブで全画面</button>
-        <button id="lb-download" type="button" class="btn-primary">PC保存</button>
-        <button id="lb-close" type="button" class="btn-danger">閉じる</button>
+        <button id="lb-download" type="button" class="btn-primary">PC保存 (D)</button>
+        <button id="lb-close" type="button" class="btn-danger">閉じる (Esc)</button>
       </div>
     </div>
     <div id="lightbox-body" class="lightbox-body"></div>
+  </div>
+
+  <div id="privacy-mask" class="privacy-mask hidden">
+    <div class="privacy-mask-box">
+      <p>プライバシー保護モード（Shift+H またはクリックで解除）</p>
+    </div>
   </div>
 
   <script src="viewer.js" defer></script>

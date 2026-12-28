@@ -4,6 +4,14 @@ export interface MediaItem {
   thumbnailUrl?: string;
 }
 
+export interface QuotedPost {
+  id: string;
+  authorHandle: string;
+  authorName: string;
+  text: string;
+  url: string;
+}
+
 export interface ParsedPost {
   id: string;
   url: string;
@@ -17,6 +25,11 @@ export interface ParsedPost {
   tags?: string[];
   loginRequired?: boolean;
   restrictedReasons?: string[];
+  savedAt?: number;
+  note?: string;
+  replyToId?: string;
+  conversationId?: string;
+  quotedPost?: QuotedPost;
 }
 
 
@@ -127,6 +140,39 @@ function asRec(v: unknown): AnyRec | null {
   return v !== null && typeof v === "object" && !Array.isArray(v) ? (v as AnyRec) : null;
 }
 
+function extractQuotedPost(node: AnyRec, origin: string): QuotedPost | undefined {
+  const qRes = asRec(asRec(node.quoted_status_result)?.result);
+  if (!qRes) return undefined;
+  const qTarget = qRes.__typename === "TweetWithVisibilityResults" && asRec(qRes.tweet)
+    ? (qRes.tweet as AnyRec)
+    : qRes;
+  const qId = typeof qTarget.rest_id === "string" ? qTarget.rest_id : null;
+  const qLegacy = asRec(qTarget.legacy);
+  if (!qId || !qLegacy) return undefined;
+  const qUserRes = asRec(asRec(asRec(qTarget.core)?.user_results)?.result);
+  const qUserCore = asRec(qUserRes?.core);
+  const qUserLegacy = asRec(qUserRes?.legacy);
+  const qHandle = (typeof qUserCore?.screen_name === "string" ? qUserCore.screen_name : null)
+    ?? (typeof qUserLegacy?.screen_name === "string" ? qUserLegacy.screen_name : null)
+    ?? "unknown";
+  const qAuthorName = (typeof qUserCore?.name === "string" ? qUserCore.name : null)
+    ?? (typeof qUserLegacy?.name === "string" ? qUserLegacy.name : null)
+    ?? qHandle;
+  const qNote = asRec(asRec(asRec(qTarget.note_tweet)?.note_tweet_results)?.result)?.text;
+  const qText = typeof qNote === "string"
+    ? qNote
+    : typeof qLegacy.full_text === "string"
+      ? qLegacy.full_text
+      : "";
+  return {
+    id: qId,
+    authorHandle: qHandle,
+    authorName: qAuthorName,
+    text: qText,
+    url: `${origin}/${qHandle}/status/${qId}`,
+  };
+}
+
 function parseGraphQLTweetNode(node: AnyRec): ParsedPost | null {
   const target = node.__typename === "TweetWithVisibilityResults" && asRec(node.tweet)
     ? (node.tweet as AnyRec)
@@ -186,6 +232,7 @@ function parseGraphQLTweetNode(node: AnyRec): ParsedPost | null {
     userCore?.protected === true ||
     asRec(userRes?.privacy)?.protected === true;
   if (isProtected) restrictedReasons.push("protected");
+  if (target.exclusive_tweet_content) restrictedReasons.push("exclusive");
   const hasMediaWarning = rawList.some((item) => {
     const m = asRec(item);
     return Boolean(m && m.sensitive_media_warning);
@@ -205,6 +252,9 @@ function parseGraphQLTweetNode(node: AnyRec): ParsedPost | null {
     source: "passive",
     loginRequired: restrictedReasons.length > 0,
     restrictedReasons,
+    replyToId: typeof legacy.in_reply_to_status_id_str === "string" && legacy.in_reply_to_status_id_str ? legacy.in_reply_to_status_id_str : undefined,
+    conversationId: typeof legacy.conversation_id_str === "string" && legacy.conversation_id_str ? legacy.conversation_id_str : undefined,
+    quotedPost: extractQuotedPost(target, new URL(`https:` + `//x.com`).origin),
   };
 }
 
