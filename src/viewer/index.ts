@@ -21,7 +21,6 @@ const searchInput = document.getElementById("search-input") as HTMLInputElement;
 const xSearchBtn = document.getElementById("x-search-btn") as HTMLButtonElement;
 const mediaFilter = document.getElementById("media-filter") as HTMLSelectElement;
 const sortSelect = document.getElementById("sort-select") as HTMLSelectElement;
-const favFilterBtn = document.getElementById("fav-filter-btn") as HTMLButtonElement;
 const loginOnlyBtn = document.getElementById("login-only-btn") as HTMLButtonElement;
 const sensitiveToggleBtn = document.getElementById("sensitive-toggle-btn") as HTMLButtonElement;
 const protectedToggleBtn = document.getElementById("protected-toggle-btn") as HTMLButtonElement;
@@ -70,6 +69,7 @@ const bulkZipBtn = document.getElementById("bulk-zip-btn") as HTMLButtonElement;
 const bulkDeleteBtn = document.getElementById("bulk-delete-btn") as HTMLButtonElement;
 
 const tabSavedBtn = document.getElementById("tab-saved") as HTMLButtonElement;
+const tabFavoritesBtn = document.getElementById("tab-favorites") as HTMLButtonElement;
 const tabCapturedBtn = document.getElementById("tab-captured") as HTMLButtonElement;
 const statusEl = document.getElementById("status") as HTMLParagraphElement;
 const collectionEl = document.getElementById("collection") as HTMLElement;
@@ -102,8 +102,8 @@ type SortMode = "saved_desc" | "saved_asc" | "created_desc" | "created_asc" | "m
 let savedPosts: ParsedPost[] = [];
 let capturedPosts: ParsedPost[] = [];
 let settings: VaultSettings = { ...DEFAULT_SETTINGS };
-let activeTab: "saved" | "captured" = "saved";
-let favOnly = false;
+let activeTab: "saved" | "favorites" | "captured" = "saved";
+let renderSeq = 0;
 let loginOnly = false;
 let showSensitive = true;
 let showProtected = true;
@@ -151,6 +151,31 @@ async function saveCollection(): Promise<void> {
   await chrome.storage.local.set({ [SAVED_KEY]: savedPosts });
 }
 
+async function toggleFavoriteById(postId: string): Promise<ParsedPost | null> {
+  const idx = savedPosts.findIndex((p) => p.id === postId);
+  let target: ParsedPost | null = null;
+  if (idx >= 0) {
+    const nextFav = !savedPosts[idx].favorite;
+    target = { ...savedPosts[idx], favorite: nextFav };
+    savedPosts = savedPosts.map((p, i) => (i === idx ? target! : p));
+  } else {
+    const cap = capturedPosts.find((p) => p.id === postId);
+    if (!cap) return null;
+    target = {
+      ...cap,
+      favorite: true,
+      tags: cap.tags ?? [],
+      savedAt: cap.savedAt ?? Date.now(),
+    };
+    savedPosts = [target, ...savedPosts];
+  }
+  await saveCollection();
+  if (target.favorite && settings.autoCacheOnFavorite) {
+    cachePostMedia(target).then(() => updateCacheInfo()).catch(() => {});
+  }
+  return target;
+}
+
 function openMediaInFullTab(postId: string, index: number): void {
   const url = chrome.runtime.getURL(`viewer.html?mode=tab&openPost=${encodeURIComponent(postId)}&openIndex=${index}`);
   chrome.tabs.create({ url });
@@ -160,7 +185,6 @@ async function resolveMediaSrc(post: ParsedPost, item: MediaItem, index: number)
   const blob = await getMediaBlob(post.id, index);
   if (blob) {
     const url = URL.createObjectURL(blob);
-    activeObjectUrls.push(url);
     return { src: url, cached: true, blob };
   }
   return { src: item.url, cached: false, blob: null };
@@ -264,7 +288,9 @@ function closeLightbox(): void {
 }
 
 function getSourceList(): ParsedPost[] {
-  return activeTab === "saved" ? savedPosts : capturedPosts;
+  if (activeTab === "saved") return savedPosts;
+  if (activeTab === "favorites") return savedPosts.filter((p) => p.favorite);
+  return capturedPosts;
 }
 
 function parseTimestamp(createdAt: string): number {
@@ -278,7 +304,6 @@ function getFilteredPosts(): ParsedPost[] {
   const mFilter = mediaFilter.value;
 
   const filtered = source.filter((p) => {
-    if (favOnly && !p.favorite) return false;
     if (loginOnly && !p.loginRequired) return false;
     const reasons = p.restrictedReasons ?? [];
     if (!showSensitive && reasons.includes("sensitive")) return false;
@@ -359,7 +384,6 @@ function updateBulkBar(): void {
 }
 
 function syncToggleButtons(): void {
-  favFilterBtn.classList.toggle("active-toggle", favOnly);
   loginOnlyBtn.classList.toggle("active-toggle", loginOnly);
   sensitiveToggleBtn.textContent = `センシティブ: ${showSensitive ? "ON" : "OFF"}`;
   sensitiveToggleBtn.classList.toggle("active-toggle", showSensitive);
@@ -372,24 +396,26 @@ function syncToggleButtons(): void {
   threadClearBtn.classList.toggle("hidden", !activeThreadId);
   viewModeBtn.textContent = galleryMode ? "リスト表示" : "ギャラリー表示";
   viewModeBtn.classList.toggle("active-toggle", galleryMode);
+  const favCount = savedPosts.filter((p) => p.favorite).length;
   tabSavedBtn.textContent = `コレクション (${savedPosts.length})`;
+  tabFavoritesBtn.textContent = `お気に入り (${favCount})`;
   tabCapturedBtn.textContent = `自動傍受 (${capturedPosts.length})`;
   tabSavedBtn.classList.toggle("active", activeTab === "saved");
+  tabFavoritesBtn.classList.toggle("active", activeTab === "favorites");
   tabCapturedBtn.classList.toggle("active", activeTab === "captured");
   updateBulkBar();
 }
 
 async function render(): Promise<void> {
+  const seq = ++renderSeq;
   syncToggleButtons();
   renderQuickChips();
-  revokeObjectUrls();
-  collectionEl.innerHTML = "";
-  loadMoreWrap.innerHTML = "";
-  collectionEl.className = galleryMode ? "collection gallery-mode" : "collection";
 
   const filtered = getFilteredPosts();
   const visible = filtered.slice(0, renderLimit);
   const nextFlat: FlatMedia[] = [];
+  const nextObjectUrls: string[] = [];
+  const frag = document.createDocumentFragment();
 
   // Count conversation threads in current source
   const convCounts = new Map<string, number>();
@@ -398,7 +424,11 @@ async function render(): Promise<void> {
   }
 
   if (visible.length === 0) {
+    if (seq !== renderSeq) return;
+    revokeObjectUrls();
+    collectionEl.className = galleryMode ? "collection gallery-mode" : "collection";
     collectionEl.innerHTML = `<p class="status">表示できる投稿がありません。</p>`;
+    loadMoreWrap.innerHTML = "";
     flatMediaList = [];
     return;
   }
@@ -414,6 +444,8 @@ async function render(): Promise<void> {
         seenGalleryMedia.add(key);
 
         const resolved = await resolveMediaSrc(post, item, i);
+        if (seq !== renderSeq) return;
+        if (resolved.cached) nextObjectUrls.push(resolved.src);
         const flatIdx = nextFlat.length;
         nextFlat.push({ post, item, index: i, src: resolved.src, cached: resolved.cached });
 
@@ -439,7 +471,7 @@ async function render(): Promise<void> {
         label.textContent = `@${post.authorHandle}${item.type !== "photo" ? ` [${item.type.toUpperCase()}]` : ""}`;
         tile.appendChild(label);
         tile.addEventListener("click", () => showLightbox(flatIdx));
-        collectionEl.appendChild(tile);
+        frag.appendChild(tile);
       }
     }
   } else {
@@ -565,6 +597,10 @@ async function render(): Promise<void> {
         for (let i = 0; i < post.media.length; i += 1) {
           const item = post.media[i];
           const resolved = await resolveMediaSrc(post, item, i);
+          if (seq !== renderSeq) return;
+          if (resolved.cached) nextObjectUrls.push(resolved.src);
+        if (seq !== renderSeq) return;
+        if (resolved.cached) nextObjectUrls.push(resolved.src);
           const flatIdx = nextFlat.length;
           nextFlat.push({ post, item, index: i, src: resolved.src, cached: resolved.cached });
 
@@ -651,19 +687,37 @@ async function render(): Promise<void> {
           void render();
         });
         actions.appendChild(addBtn);
+        const alreadyFav = savedPosts.some((p) => p.id === post.id && p.favorite);
+        const capFavBtn = document.createElement("button");
+        capFavBtn.type = "button";
+        capFavBtn.className = alreadyFav ? "btn-fav is-fav" : "btn-fav";
+        capFavBtn.textContent = alreadyFav ? "★ お気に入り" : "☆ お気に入り";
+        capFavBtn.addEventListener("click", async () => {
+          capFavBtn.disabled = true;
+          try {
+            const updated = await toggleFavoriteById(post.id);
+            if (updated) {
+              setStatus(updated.favorite ? "コレクションに保存してお気に入り登録しました" : "お気に入りを解除しました");
+            }
+            await render();
+          } finally {
+            capFavBtn.disabled = false;
+          }
+        });
+        actions.appendChild(capFavBtn);
       } else {
         const favBtn = document.createElement("button");
         favBtn.type = "button";
         favBtn.className = post.favorite ? "btn-fav is-fav" : "btn-fav";
         favBtn.textContent = post.favorite ? "★ お気に入り" : "☆ お気に入り";
         favBtn.addEventListener("click", async () => {
-          post.favorite = !post.favorite;
-          await saveCollection();
-          if (post.favorite && settings.autoCacheOnFavorite) {
-            await cachePostMedia(post);
-            await updateCacheInfo();
+          favBtn.disabled = true;
+          try {
+            await toggleFavoriteById(post.id);
+            await render();
+          } finally {
+            favBtn.disabled = false;
           }
-          void render();
         });
         actions.appendChild(favBtn);
 
@@ -729,10 +783,18 @@ async function render(): Promise<void> {
       actions.appendChild(link);
       card.appendChild(actions);
 
-      collectionEl.appendChild(card);
+      frag.appendChild(card);
     }
   }
 
+  if (seq !== renderSeq) return;
+  for (const u of activeObjectUrls) {
+    if (!nextObjectUrls.includes(u)) URL.revokeObjectURL(u);
+  }
+  activeObjectUrls = nextObjectUrls;
+  collectionEl.className = galleryMode ? "collection gallery-mode" : "collection";
+  collectionEl.replaceChildren(frag);
+  loadMoreWrap.innerHTML = "";
   flatMediaList = nextFlat;
 
   if (filtered.length > renderLimit) {
@@ -833,7 +895,6 @@ xSearchBtn.addEventListener("click", () => {
   chrome.tabs.create({ url });
 });
 
-favFilterBtn.addEventListener("click", () => { favOnly = !favOnly; renderLimit = PAGE_SIZE; void render(); });
 loginOnlyBtn.addEventListener("click", () => { loginOnly = !loginOnly; renderLimit = PAGE_SIZE; void render(); });
 sensitiveToggleBtn.addEventListener("click", async () => { showSensitive = !showSensitive; await saveVisibilityFlags(); void render(); });
 protectedToggleBtn.addEventListener("click", async () => { showProtected = !showProtected; await saveVisibilityFlags(); void render(); });
@@ -843,6 +904,7 @@ threadClearBtn.addEventListener("click", () => { activeThreadId = null; renderLi
 viewModeBtn.addEventListener("click", () => { galleryMode = !galleryMode; void render(); });
 
 tabSavedBtn.addEventListener("click", () => { activeTab = "saved"; renderLimit = PAGE_SIZE; void render(); });
+tabFavoritesBtn.addEventListener("click", () => { activeTab = "favorites"; renderLimit = PAGE_SIZE; void render(); });
 tabCapturedBtn.addEventListener("click", () => { activeTab = "captured"; renderLimit = PAGE_SIZE; void render(); });
 
 openTabBtn.addEventListener("click", () => {
@@ -1043,7 +1105,7 @@ bulkZipBtn.addEventListener("click", () => {
 });
 
 bulkDeleteBtn.addEventListener("click", async () => {
-  if (selectedIds.size === 0 || activeTab !== "saved") return;
+  if (selectedIds.size === 0 || activeTab === "captured") return;
   if (!window.confirm(`選択中の ${selectedIds.size} 件をコレクションから削除しますか？`)) return;
   const ids = Array.from(selectedIds);
   savedPosts = savedPosts.filter((p) => !selectedIds.has(p.id));
@@ -1087,15 +1149,10 @@ lbDownloadBtn.addEventListener("click", () => {
 lbFavBtn.addEventListener("click", async () => {
   const entry = flatMediaList[currentLightboxIdx];
   if (!entry) return;
-  const target = savedPosts.find((p) => p.id === entry.post.id);
-  if (!target) {
-    setStatus("コレクションに保存された投稿のみお気に入り切替できます", true);
-    return;
-  }
-  target.favorite = !target.favorite;
-  entry.post.favorite = target.favorite;
-  await saveCollection();
-  updateLightboxFavBtn(target);
+  const updated = await toggleFavoriteById(entry.post.id);
+  if (!updated) return;
+  entry.post.favorite = updated.favorite;
+  updateLightboxFavBtn(updated);
 });
 lbLoopBtn.addEventListener("click", () => {
   if (!activeLightboxVideo) return;

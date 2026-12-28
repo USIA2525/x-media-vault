@@ -9,7 +9,7 @@
 <body>
   <main id="app">
     <header class="header">
-      <h1>X Media Vault <span class="ver-tag">v1.2</span></h1>
+      <h1>X Media Vault <span class="ver-tag">v1.2.1</span></h1>
       <div class="header-actions">
         <button id="privacy-hide-btn" type="button" class="btn-secondary" title="Shift+H で瞬時に隠す">隠す</button>
         <button id="settings-toggle-btn" type="button" class="btn-secondary">設定</button>
@@ -68,7 +68,6 @@
           <option value="media_desc">メディア枚数順</option>
           <option value="author_asc">投稿者順</option>
         </select>
-        <button id="fav-filter-btn" type="button" class="btn-secondary">お気に入りのみ</button>
         <button id="login-only-btn" type="button" class="btn-secondary">ログイン必須のみ</button>
         <button id="sensitive-toggle-btn" type="button" class="btn-secondary">センシティブ: ON</button>
         <button id="protected-toggle-btn" type="button" class="btn-secondary">鍵垢: ON</button>
@@ -111,6 +110,7 @@
 
     <nav class="tabs">
       <button id="tab-saved" type="button" class="tab active">コレクション (0)</button>
+      <button id="tab-favorites" type="button" class="tab">お気に入り (0)</button>
       <button id="tab-captured" type="button" class="tab">自動傍受 (0)</button>
     </nav>
 
